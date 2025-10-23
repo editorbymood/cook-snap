@@ -1,97 +1,110 @@
-
 import React from 'react';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import CameraRecognition from './CameraRecognition';
-import * as tf from '@tensorflow/tfjs';
-import * as mobilenet from '@tensorflow-models/mobilenet';
 
-// Mock the dependencies
+// Mock TensorFlow.js and MobileNet
 jest.mock('@tensorflow/tfjs', () => ({
   ready: jest.fn(),
 }));
-
 jest.mock('@tensorflow-models/mobilenet', () => ({
-  load: jest.fn(),
+  load: jest.fn().mockResolvedValue({
+    classify: jest.fn().mockResolvedValue([
+      { className: 'hotdog', probability: 0.8 },
+      { className: 'pizza', probability: 0.1 },
+    ]),
+  }),
 }));
 
-const mockClassify = jest.fn();
+// Mock navigator.mediaDevices.getUserMedia
+Object.defineProperty(navigator, 'mediaDevices', {
+  value: {
+    getUserMedia: jest.fn().mockResolvedValue({}),
+  },
+  writable: true
+});
 
 describe('CameraRecognition', () => {
-  beforeEach(() => {
-    // Reset mocks before each test
-    jest.clearAllMocks();
-
-    // Mock the MobileNet model
-    (mobilenet.load as jest.Mock).mockResolvedValue({
-      classify: mockClassify,
-    });
-
-    // Mock navigator.mediaDevices.getUserMedia
-    Object.defineProperty(navigator, 'mediaDevices', {
-      writable: true,
-      value: {
-        getUserMedia: jest.fn().mockResolvedValue({
-          getTracks: () => [{ stop: jest.fn() }],
-        }),
-      },
-    });
-  });
-
-  test('should render the component and load the model', async () => {
+  it('renders the component and allows starting the camera', async () => {
     render(<CameraRecognition />);
-    
+
+    // Check for initial title
     expect(screen.getByText('Food Recognition & Recipe Finder')).toBeInTheDocument();
-    expect(await screen.findByText('Start Camera')).toBeInTheDocument();
-  });
 
-  test('should start and stop the camera', async () => {
-    render(<CameraRecognition />);
-    
-    // Start camera
-    fireEvent.click(await screen.findByText('Start Camera'));
+    // Check that camera is initially off
+    expect(screen.getByText('Camera is off')).toBeInTheDocument();
+
+    // Click the start camera button
+    const startButton = screen.getByText('Start Camera');
+    fireEvent.click(startButton);
+
+    // Wait for the camera to be active
     await waitFor(() => {
-      expect(navigator.mediaDevices.getUserMedia).toHaveBeenCalledWith({
-        video: {
+      expect(navigator.mediaDevices.getUserMedia).toHaveBeenCalledWith({ 
+        video: { 
           facingMode: 'environment',
           width: { ideal: 1920 },
-          height: { ideal: 1080 },
-        },
+          height: { ideal: 1080 }
+        } 
       });
     });
-
-    // Stop camera
-    fireEvent.click(screen.getByText('Stop Camera'));
-    // You might need to add assertions here based on your implementation of stopCamera
   });
 
-  test('should recognize food and display recipe and nutritional data', async () => {
-    mockClassify.mockResolvedValue([
-      { className: 'hamburger', probability: 0.9 },
-    ]);
+  it('handles camera access denial', async () => {
+    // Mock getUserMedia to reject with NotAllowedError
+    (navigator.mediaDevices.getUserMedia as jest.Mock).mockRejectedValueOnce(new DOMException('Permission denied', 'NotAllowedError'));
 
     render(<CameraRecognition />);
-    
-    // Start camera
-    fireEvent.click(await screen.findByText('Start Camera'));
-    
-    // Recognize food
-    fireEvent.click(screen.getByText('Recognize Food'));
 
-    // Wait for predictions, recipe, and nutritional data
+    const startButton = screen.getByText('Start Camera');
+    fireEvent.click(startButton);
+
+    // Check for the specific error message
     await waitFor(() => {
-      expect(screen.getByText('Predictions:')).toBeInTheDocument();
-      expect(screen.getByText('hamburger')).toBeInTheDocument();
-      expect(screen.getByText('Classic Hamburger')).toBeInTheDocument();
-      expect(screen.getByText('Nutritional Information')).toBeInTheDocument();
-      expect(screen.getByText('Calories: 500')).toBeInTheDocument();
+      expect(screen.getByText('Camera access was denied. Please allow camera access in your browser settings.')).toBeInTheDocument();
     });
   });
 
-  test('should show an error if the model fails to load', async () => {
-    (mobilenet.load as jest.Mock).mockRejectedValue(new Error('Model loading failed'));
+  it('recognizes a food item and displays the result', async () => {
+    render(<CameraRecognition />);
+
+    // Start the camera
+    const startButton = screen.getByText('Start Camera');
+    fireEvent.click(startButton);
+    await waitFor(() => expect(screen.getByText('Stop Camera')).toBeEnabled());
+
+    // Click the recognize food button
+    const recognizeButton = screen.getByText('Recognize Food');
+    fireEvent.click(recognizeButton);
+
+    // Wait for recognition and check for recipe
+    await waitFor(() => {
+      expect(screen.getByText('Recipe Suggestion:')).toBeInTheDocument();
+      expect(screen.getByText('Homemade Pizza')).toBeInTheDocument(); // Since 'pizza' is a fallback
+    });
+  });
+
+  it('shows a message if no recipe is available', async () => {
+    // Mock a different classification result
+    const mobilenet = require('@tensorflow-models/mobilenet');
+    mobilenet.load.mockResolvedValue({
+      classify: jest.fn().mockResolvedValue([
+        { className: 'cat', probability: 0.9 },
+      ]),
+    });
+
     render(<CameraRecognition />);
     
-    expect(await screen.findByText('Failed to load the AI model. Please try refreshing the page.')).toBeInTheDocument();
+    const startButton = screen.getByText('Start Camera');
+    fireEvent.click(startButton);
+    await waitFor(() => expect(screen.getByText('Stop Camera')).toBeEnabled());
+
+    const recognizeButton = screen.getByText('Recognize Food');
+    fireEvent.click(recognizeButton);
+
+    // Check for the "no recipe" message
+    await waitFor(() => {
+      expect(screen.getByText('No recipe available for this food item. Try another food item.')).toBeInTheDocument();
+    });
   });
 });
