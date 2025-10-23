@@ -5,6 +5,7 @@ import { Button } from './ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from './ui/card';
 import { Alert, AlertDescription, AlertTitle } from './ui/alert';
 import { AlertCircle, Loader2 } from 'lucide-react';
+import NutritionalData from './NutritionalData';
 
 // Common food items and their recipes
 const FOOD_RECIPES = {
@@ -123,6 +124,16 @@ const FOOD_RECIPES = {
   }
 };
 
+const FOOD_NUTRITIONAL_DATA = {
+  'hamburger': { calories: 500, protein: 25, carbohydrates: 30, fat: 30 },
+  'pizza': { calories: 600, protein: 30, carbohydrates: 50, fat: 30 },
+  'salad': { calories: 150, protein: 5, carbohydrates: 10, fat: 10 },
+  'pasta': { calories: 400, protein: 15, carbohydrates: 60, fat: 10 },
+  'sushi': { calories: 300, protein: 10, carbohydrates: 50, fat: 5 },
+  'curry': { calories: 450, protein: 20, carbohydrates: 40, fat: 25 },
+};
+
+
 // Food recognition aliases for better matching
 const FOOD_ALIASES: Record<string, string[]> = {
   'hamburger': ['burger', 'cheeseburger', 'beef burger'],
@@ -139,6 +150,16 @@ interface Recipe {
   instructions: string[];
 }
 
+interface RecognitionResult {
+  recipe: Recipe;
+  nutritionalData: {
+    calories: number;
+    protein: number;
+    carbohydrates: number;
+    fat: number;
+  };
+}
+
 const CameraRecognition: React.FC = () => {
   const videoRef = useRef<HTMLVideoElement>(null);
   const [model, setModel] = useState<mobilenet.MobileNet | null>(null);
@@ -147,7 +168,7 @@ const CameraRecognition: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
   const [isModelLoading, setIsModelLoading] = useState(true);
   const [isRecognizing, setIsRecognizing] = useState(false);
-  const [recipe, setRecipe] = useState<Recipe | null>(null);
+  const [recognitionResult, setRecognitionResult] = useState<RecognitionResult | null>(null);
 
   useEffect(() => {
     const loadModel = async () => {
@@ -213,24 +234,34 @@ const CameraRecognition: React.FC = () => {
     }
   };
 
-  const getRecipe = (foodName: string) => {
+  const getRecognitionResult = (foodName: string): RecognitionResult | null => {
     // Convert prediction to lowercase and remove spaces for matching
     const normalizedName = foodName.toLowerCase().replace(/\s+/g, '');
     
     // First try direct match
+    let matchKey: keyof typeof FOOD_RECIPES | null = null;
+
     const directMatch = Object.keys(FOOD_RECIPES).find(key => 
       normalizedName.includes(key) || key.includes(normalizedName)
     );
 
     if (directMatch) {
-      return FOOD_RECIPES[directMatch as keyof typeof FOOD_RECIPES];
+      matchKey = directMatch as keyof typeof FOOD_RECIPES;
+    } else {
+      // Then try aliases
+      for (const [key, aliases] of Object.entries(FOOD_ALIASES)) {
+        if (aliases.some(alias => normalizedName.includes(alias.replace(/\s+/g, '')))) {
+          matchKey = key as keyof typeof FOOD_RECIPES;
+          break;
+        }
+      }
     }
 
-    // Then try aliases
-    for (const [key, aliases] of Object.entries(FOOD_ALIASES)) {
-      if (aliases.some(alias => normalizedName.includes(alias.replace(/\s+/g, '')))) {
-        return FOOD_RECIPES[key as keyof typeof FOOD_RECIPES];
-      }
+    if (matchKey) {
+      return {
+        recipe: FOOD_RECIPES[matchKey],
+        nutritionalData: FOOD_NUTRITIONAL_DATA[matchKey]
+      };
     }
 
     return null;
@@ -268,11 +299,11 @@ const CameraRecognition: React.FC = () => {
 
       setPredictions(topPredictions);
 
-      // Try to find a recipe for any of the top predictions
+      // Try to find a result for any of the top predictions
       for (const prediction of topPredictions) {
-        const recipe = getRecipe(prediction.className);
-        if (recipe) {
-          setRecipe(recipe);
+        const result = getRecognitionResult(prediction.className);
+        if (result) {
+          setRecognitionResult(result);
           break;
         }
       }
@@ -354,15 +385,16 @@ const CameraRecognition: React.FC = () => {
               ))}
             </div>
 
-            {recipe ? (
+            {recognitionResult ? (
               <div className="space-y-4">
+                <NutritionalData data={recognitionResult.nutritionalData} />
                 <h3 className="font-semibold">Recipe Suggestion:</h3>
                 <div className="space-y-2">
-                  <h4 className="font-medium">{recipe.title}</h4>
+                  <h4 className="font-medium">{recognitionResult.recipe.title}</h4>
                   <div>
                     <h5 className="font-medium">Ingredients:</h5>
                     <ul className="list-disc list-inside">
-                      {recipe.ingredients.map((ingredient: string, index: number) => (
+                      {recognitionResult.recipe.ingredients.map((ingredient: string, index: number) => (
                         <li key={index}>{ingredient}</li>
                       ))}
                     </ul>
@@ -370,7 +402,7 @@ const CameraRecognition: React.FC = () => {
                   <div>
                     <h5 className="font-medium">Instructions:</h5>
                     <ol className="list-decimal list-inside">
-                      {recipe.instructions.map((instruction: string, index: number) => (
+                      {recognitionResult.recipe.instructions.map((instruction: string, index: number) => (
                         <li key={index}>{instruction}</li>
                       ))}
                     </ol>
@@ -389,4 +421,4 @@ const CameraRecognition: React.FC = () => {
   );
 };
 
-export default CameraRecognition; 
+export default CameraRecognition;
